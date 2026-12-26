@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>魔方 · 三阶魔方小游戏</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon">3³</span>
+        <div>
+          <h1>三阶魔方</h1>
+          <p>右键拖拽转视角 · 左键在魔方上滑动拧层</p>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><span>用时</span><strong id="stat-time">00:00.0</strong></div>
+        <div class="stat"><span>步数</span><strong id="stat-moves">0</strong></div>
+        <div class="stat"><span>状态</span><strong id="stat-status">已复原</strong></div>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="stage">
+        <div id="canvas-host" class="canvas-host"><div id="demo-layer" class="demo-layer"></div></div>
+        <button id="btn-reset-view" class="view-reset" title="重置视角">↺ 重置视角</button>
+        <div id="demo-bar" class="demo-bar hidden">
+          <div class="demo-info">
+            <div id="demo-title" class="demo-title">教程演示</div>
+            <div id="demo-situation" class="demo-situation"></div>
+            <div id="demo-legend" class="demo-legend hidden">
+              <span><i class="mark mark-blue"></i>蓝色：已成型</span>
+              <span><i class="mark mark-red"></i>红色：缺的空位</span>
+              <span><i class="mark mark-green"></i>绿色：缺的色块现在的位置</span>
+              <span><i class="mark mark-purple"></i>紫色：缺位和错块重合（同一块）</span>
+            </div>
+            <div id="demo-formula" class="demo-formula"></div>
+          </div>
+          <div class="demo-controls">
+            <button id="demo-prev" class="btn btn-small" title="撤销上一步">⏮ 上一步</button>
+            <button id="demo-toggle" class="btn btn-small">⏸ 暂停</button>
+            <button id="demo-step" class="btn btn-small" title="执行下一步">⏭ 下一步</button>
+            <button id="demo-replay" class="btn btn-small" title="回到本步练习局面">↺ 回到起点</button>
+            <label class="demo-focus"><input type="checkbox" id="demo-focus" checked /> 镜头聚焦</label>
+            <button id="demo-close" class="btn btn-small btn-ghost">✕ 结束</button>
+          </div>
+        </div>
+        <div id="toast" class="toast"></div>
+      </section>
+
+      <aside class="panel">
+        <div class="actions">
+          <button id="btn-scramble" class="btn btn-primary">打乱</button>
+          <button id="btn-solve" class="btn btn-accent">自动复原</button>
+          <button id="btn-reset" class="btn btn-ghost">重置</button>
+          <button id="btn-undo" class="btn btn-ghost" title="撤销上一步（Ctrl+Z）">↶ 撤销</button>
+          <button id="btn-tutorial" class="btn btn-ghost">公式教程</button>
+          <button id="btn-settings" class="btn btn-ghost">设置</button>
+        </div>
+
+        <div class="section-title"><span>手动转动</span><small>左键滑魔方 · 按键备用</small></div>
+        <div id="move-pad" class="move-pad"></div>
+
+        <div class="section-title"><span>公式记录</span></div>
+        <div class="formula-log">
+          <div class="log-label">打乱 / 操作</div>
+          <div id="log-moves" class="log-text">暂无</div>
+          <div class="log-label">自动解法</div>
+          <div id="log-solution" class="log-text">暂无</div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div id="settings-content" class="modal"></div>
+  </div>
+  <div id="tutorial-modal" class="modal-backdrop hidden">
+    <div id="tutorial-content" class="modal modal-wide"></div>
+  </div>
+
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

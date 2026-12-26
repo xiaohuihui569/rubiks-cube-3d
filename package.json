@@ -1,0 +1,41 @@
+{
+  "name": "rubiks-cube-win11",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Win11 3x3 Rubik's Cube game",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "start": "electron .",
+    "pack": "npm run build && electron-builder --win portable"
+  },
+  "dependencies": {
+    "@turnwise/cube-solver": "^1.0.1",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/three": "^0.170.0",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3"
+  },
+  "build": {
+    "appId": "com.xixi.rubikscube",
+    "productName": "魔方",
+    "directories": {
+      "output": "dist-release"
+    },
+    "files": [
+      "electron/**/*",
+      "dist/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "resources/icon.ico"
+    }
+  }
+}
