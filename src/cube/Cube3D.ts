@@ -68,14 +68,27 @@ const FACE_TANGENTS: Record<Face, ['x' | 'y' | 'z', 'x' | 'y' | 'z']> = {
   F: ['x', 'y'], B: ['y', 'x'],
 };
 
-const TURN_CONFIG: Record<Face, { axis: 'x' | 'y' | 'z'; layer: number; sign: number }> = {
-  R: { axis: 'x', layer: 1, sign: -1 },
-  L: { axis: 'x', layer: -1, sign: 1 },
-  U: { axis: 'y', layer: 1, sign: -1 },
-  D: { axis: 'y', layer: -1, sign: 1 },
-  F: { axis: 'z', layer: 1, sign: -1 },
-  B: { axis: 'z', layer: -1, sign: 1 },
-};
+/** 支持的魔方阶数：三阶（默认）与二阶 */
+export type CubeOrder = 2 | 3;
+
+interface TurnCfg {
+  axis: 'x' | 'y' | 'z';
+  layer: number;
+  sign: number;
+}
+
+/** 二阶坐标取 ±0.5、三阶取 ±1，转动层随阶数变化 */
+function buildTurnConfig(order: CubeOrder): Record<Face, TurnCfg> {
+  const layer = (order - 1) / 2;
+  return {
+    R: { axis: 'x', layer, sign: -1 },
+    L: { axis: 'x', layer: -layer, sign: 1 },
+    U: { axis: 'y', layer, sign: -1 },
+    D: { axis: 'y', layer: -layer, sign: 1 },
+    F: { axis: 'z', layer, sign: -1 },
+    B: { axis: 'z', layer: -layer, sign: 1 },
+  };
+}
 
 function easeInOutQuad(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
@@ -166,6 +179,13 @@ export class Cube3D {
   readonly camera: THREE.PerspectiveCamera;
   readonly renderer: THREE.WebGLRenderer;
   readonly controls: OrbitControls;
+  readonly order: CubeOrder;
+
+  /** 魔方中心坐标：三阶 = 1，二阶 = 0.5，用于坐标与行列换算 */
+  private readonly offset: number;
+  /** 二阶体积更小，镜头按比例拉近 */
+  private readonly viewScale: number;
+  private readonly turnCfg: Record<Face, TurnCfg>;
 
   private cubies: Cubie[] = [];
   private stickerMeshes: THREE.Mesh[] = [];
@@ -207,11 +227,17 @@ export class Cube3D {
   private raycaster = new THREE.Raycaster();
   onLayerTurn?: (move: Move) => void;
 
-  constructor(private container: HTMLElement) {
+  constructor(private container: HTMLElement, opts: { order?: CubeOrder } = {}) {
+    this.order = opts.order ?? 3;
+    this.offset = (this.order - 1) / 2;
+    this.viewScale = this.order === 2 ? 0.7 : 1;
+    this.turnCfg = buildTurnConfig(this.order);
+
     const w = container.clientWidth || 640;
     const h = container.clientHeight || 640;
+    const vs = this.viewScale;
     this.camera = new THREE.PerspectiveCamera(36, w / h, 0.1, 100);
-    this.camera.position.set(5.3, 4.6, 5.8);
+    this.camera.position.set(5.3 * vs, 4.6 * vs, 5.8 * vs);
     this.camera.lookAt(0, 0, 0);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -224,8 +250,8 @@ export class Cube3D {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.enablePan = false;
-    this.controls.minDistance = 5.5;
-    this.controls.maxDistance = 14;
+    this.controls.minDistance = 5.5 * vs;
+    this.controls.maxDistance = 14 * vs;
     this.controls.autoRotateSpeed = 1.8;
     this.controls.mouseButtons = {
       LEFT: null as unknown as THREE.MOUSE,
@@ -251,7 +277,17 @@ export class Cube3D {
     window.addEventListener('resize', this.onResize);
   }
 
+  /** 把旋转后的坐标吸附回本阶魔方的格点（三阶整数、二阶半整数） */
+  private snap(v: number): number {
+    return Math.round(v - this.offset) + this.offset;
+  }
+
+  private layerMatches(coord: number, layer: number): boolean {
+    return Math.abs(this.snap(coord) - layer) < 0.26;
+  }
+
   private buildCube(): void {
+    const n = this.order;
     const bodyGeo = new RoundedBoxGeometry(0.96, 0.96, 0.96, 3, 0.09);
     const stickerGeo = new THREE.PlaneGeometry(0.78, 0.78);
     for (const face of FACE_ORDER) {
@@ -275,25 +311,26 @@ export class Cube3D {
     }
     const outlineGeo = new THREE.PlaneGeometry(0.84, 0.84);
 
-    for (let x = -1; x <= 1; x++) {
-      for (let y = -1; y <= 1; y++) {
-        for (let z = -1; z <= 1; z++) {
-          if (x === 0 && y === 0 && z === 0) continue;
+    for (let xi = 0; xi < n; xi++) {
+      for (let yi = 0; yi < n; yi++) {
+        for (let zi = 0; zi < n; zi++) {
+          // 奇数阶去掉正中心（三阶的中心块不可见）
+          if (n === 3 && xi === 1 && yi === 1 && zi === 1) continue;
+          const x = xi - this.offset;
+          const y = yi - this.offset;
+          const z = zi - this.offset;
           const group = new THREE.Group();
           group.position.set(x, y, z);
           const body = new THREE.Mesh(bodyGeo, this.bodyMat);
           group.add(body);
           const cubie: Cubie = { group, home: new THREE.Vector3(x, y, z), body, stickers: [] };
-          const faces: Array<[Face, number]> = [
-            ['R', x], ['L', x], ['U', y], ['D', y], ['F', z], ['B', z],
-          ];
-          for (const [face, value] of faces) {
-            const normal = FACE_NORMALS[face];
+          for (const face of FACE_ORDER) {
             const onFace =
-              (face === 'R' && value === 1) || (face === 'L' && value === -1) ||
-              (face === 'U' && value === 1) || (face === 'D' && value === -1) ||
-              (face === 'F' && value === 1) || (face === 'B' && value === -1);
+              (face === 'R' && xi === n - 1) || (face === 'L' && xi === 0) ||
+              (face === 'U' && yi === n - 1) || (face === 'D' && yi === 0) ||
+              (face === 'F' && zi === n - 1) || (face === 'B' && zi === 0);
             if (!onFace) continue;
+            const normal = FACE_NORMALS[face];
             const mesh = new THREE.Mesh(stickerGeo, this.stickerMats[face]);
             mesh.position.copy(normal).multiplyScalar(0.482);
             mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
@@ -520,7 +557,7 @@ export class Cube3D {
         Math.abs(normal.x) > 0.5 ? 'x' : Math.abs(normal.y) > 0.5 ? 'y' : 'z';
       const pos = cubie.group.position;
       this.drag = {
-        cubiePos: new THREE.Vector3(Math.round(pos.x), Math.round(pos.y), Math.round(pos.z)),
+        cubiePos: new THREE.Vector3(this.snap(pos.x), this.snap(pos.y), this.snap(pos.z)),
         face,
         normalAxis,
         startX: e.clientX,
@@ -573,22 +610,22 @@ export class Cube3D {
     };
     // 面中心块：自身在旋转轴上，改按拖动方向决定整面顺/逆时针
     const [t1, t2] = FACE_TANGENTS[drag.face];
-    if (Math.round(drag.cubiePos[t1]) === 0 && Math.round(drag.cubiePos[t2]) === 0) {
+    if (Math.abs(drag.cubiePos[t1]) < 0.25 && Math.abs(drag.cubiePos[t2]) < 0.25) {
       const s1 = project(drag.cubiePos.clone().add(axisVecs[t1])).sub(p0);
       const s2 = project(drag.cubiePos.clone().add(axisVecs[t2])).sub(p0);
       const det = s1.x * s2.y - s1.y * s2.x;
       if (Math.abs(det) < 1e-6) return null;
       const u = (dx * s2.y - dy * s2.x) / det;
       const v = (s1.x * dy - s1.y * dx) / det;
-      const layer = Math.round(drag.cubiePos[drag.normalAxis]);
+      const layer = this.snap(drag.cubiePos[drag.normalAxis]);
       return this.moveFromTurn(drag.normalAxis, layer, u + v >= 0 ? 1 : -1);
     }
     let best: { score: number; axis: 'x' | 'y' | 'z'; layer: number } | null = null;
     for (const axis of axes) {
       // 排除所抓贴纸所在面的法线轴：避免在棱/角上把“滑动整行”误判成“原地转整面”
       if (axis === drag.normalAxis) continue;
-      const layer = Math.round(drag.cubiePos[axis]);
-      if (layer === 0) continue;
+      const layer = this.snap(drag.cubiePos[axis]);
+      if (Math.abs(layer) < 0.25) continue;
       // 绕 +轴正向旋转时，该块在屏幕上的瞬时移动方向
       const velocity = new THREE.Vector3().crossVectors(axisVecs[axis], drag.cubiePos);
       if (velocity.lengthSq() < 1e-6) continue;
@@ -602,10 +639,10 @@ export class Cube3D {
   }
 
   private moveFromTurn(axis: 'x' | 'y' | 'z', layer: number, angleSign: number): Move {
-    const face = (Object.keys(TURN_CONFIG) as Face[]).find(
-      (f) => TURN_CONFIG[f].axis === axis && TURN_CONFIG[f].layer === layer,
+    const face = (Object.keys(this.turnCfg) as Face[]).find(
+      (f) => this.turnCfg[f].axis === axis && Math.abs(this.turnCfg[f].layer - layer) < 0.26,
     )!;
-    return (angleSign === TURN_CONFIG[face].sign ? face : `${face}'`) as Move;
+    return (angleSign === this.turnCfg[face].sign ? face : `${face}'`) as Move;
   }
 
   private startLoop(): void {
@@ -640,7 +677,8 @@ export class Cube3D {
   }
 
   resetView(): void {
-    this.camera.position.set(5.3, 4.6, 5.8);
+    const vs = this.viewScale;
+    this.camera.position.set(5.3 * vs, 4.6 * vs, 5.8 * vs);
     this.controls.target.set(0, 0, 0);
     this.controls.update();
   }
@@ -657,13 +695,15 @@ export class Cube3D {
 
   /** 演示时把镜头平滑转到目标面正面，便于观察；同一目标已到位时不重复转 */
   async focusFace(face: Face, shouldAbort?: () => boolean): Promise<void> {
+    const vs = this.viewScale;
+    const p = (x: number, y: number, z: number): [number, number, number] => [x * vs, y * vs, z * vs];
     const targets: Record<Face, [number, number, number]> = {
-      U: [2.8, 8.6, 3.6],
-      D: [2.8, -8.6, 3.6],
-      F: [2.8, 3.2, 8.6],
-      B: [-2.8, 3.2, -8.6],
-      R: [8.6, 3.2, -2.8],
-      L: [-8.6, 3.2, 2.8],
+      U: p(2.8, 8.6, 3.6),
+      D: p(2.8, -8.6, 3.6),
+      F: p(2.8, 3.2, 8.6),
+      B: p(-2.8, 3.2, -8.6),
+      R: p(8.6, 3.2, -2.8),
+      L: p(-8.6, 3.2, 2.8),
     };
     const to = new THREE.Vector3(...targets[face]);
     const from = this.camera.position.clone();
@@ -720,23 +760,19 @@ export class Cube3D {
       const isMiddle = move === 'E2';
       const cfg = isMiddle
         ? { axis: 'y' as const, layer: 0, sign: 1 }
-        : TURN_CONFIG[parseFace(move)];
+        : this.turnCfg[parseFace(move)];
       const suffix = isMiddle ? '2' : parseSuffix(move);
       const quarter = suffix === '2' ? Math.PI : Math.PI / 2;
       const angle = isMiddle ? Math.PI : cfg.sign * quarter * (suffix === "'" ? -1 : 1);
       const pivot = new THREE.Group();
       this.scene.add(pivot);
-      const selected = this.cubies.filter((c) => Math.round(c.group.position[cfg.axis]) === cfg.layer);
+      const selected = this.cubies.filter((c) => this.layerMatches(c.group.position[cfg.axis], cfg.layer));
       for (const c of selected) pivot.attach(c.group);
       pivot.rotation[cfg.axis] = angle;
       pivot.updateMatrixWorld(true);
       for (const c of selected) {
         this.scene.attach(c.group);
-        c.group.position.set(
-          Math.round(c.group.position.x),
-          Math.round(c.group.position.y),
-          Math.round(c.group.position.z),
-        );
+        c.group.position.set(this.snap(c.group.position.x), this.snap(c.group.position.y), this.snap(c.group.position.z));
         snapQuaternion(c.group.quaternion);
       }
       this.scene.remove(pivot);
@@ -759,7 +795,7 @@ export class Cube3D {
   async turn(move: Move, opts?: { slow?: boolean }): Promise<void> {
     const face = parseFace(move);
     const suffix = parseSuffix(move);
-    const cfg = TURN_CONFIG[face];
+    const cfg = this.turnCfg[face];
     const quarter = suffix === '2' ? Math.PI : Math.PI / 2;
     const angle = cfg.sign * quarter * (suffix === "'" ? -1 : 1);
     const duration = opts?.slow
@@ -768,7 +804,7 @@ export class Cube3D {
 
     const pivot = new THREE.Group();
     this.scene.add(pivot);
-    const selected = this.cubies.filter((c) => Math.round(c.group.position[cfg.axis]) === cfg.layer);
+    const selected = this.cubies.filter((c) => this.layerMatches(c.group.position[cfg.axis], cfg.layer));
     for (const c of selected) pivot.attach(c.group);
 
     this.animating = true;
@@ -789,11 +825,7 @@ export class Cube3D {
     } finally {
       for (const c of selected) {
         this.scene.attach(c.group);
-        c.group.position.set(
-          Math.round(c.group.position.x),
-          Math.round(c.group.position.y),
-          Math.round(c.group.position.z),
-        );
+        c.group.position.set(this.snap(c.group.position.x), this.snap(c.group.position.y), this.snap(c.group.position.z));
         snapQuaternion(c.group.quaternion);
       }
       this.scene.remove(pivot);
@@ -801,40 +833,44 @@ export class Cube3D {
     }
   }
 
-  /** 导出 54 个面贴，顺序 U R F D L B，每面正视图从上到下、从左到右。 */
+  /** 导出面贴，顺序 U R F D L B，每面正视图从上到下、从左到右；三阶 54 个、二阶 24 个。 */
   getFacelets(): string {
-    const out = new Array<string>(54).fill('');
+    const n = this.order;
+    const off = this.offset;
+    const out = new Array<string>(6 * n * n).fill('');
     for (const c of this.cubies) {
       const pos = c.group.position;
-      const x = Math.round(pos.x);
-      const y = Math.round(pos.y);
-      const z = Math.round(pos.z);
+      const x = Math.round(pos.x * 2) / 2;
+      const y = Math.round(pos.y * 2) / 2;
+      const z = Math.round(pos.z * 2) / 2;
       for (const s of c.stickers) {
-        const n = s.localNormal.clone().applyQuaternion(c.group.quaternion);
-        const nx = Math.round(n.x);
-        const ny = Math.round(n.y);
-        const nz = Math.round(n.z);
+        const nrm = s.localNormal.clone().applyQuaternion(c.group.quaternion);
+        const nx = Math.round(nrm.x);
+        const ny = Math.round(nrm.y);
+        const nz = Math.round(nrm.z);
         let face: Face;
         let row = 0;
         let col = 0;
         if (ny === 1) {
-          face = 'U'; row = z + 1; col = x + 1;
+          face = 'U'; row = z + off; col = x + off;
         } else if (ny === -1) {
-          face = 'D'; row = 1 - z; col = x + 1;
+          face = 'D'; row = off - z; col = x + off;
         } else if (nz === 1) {
-          face = 'F'; row = 1 - y; col = x + 1;
+          face = 'F'; row = off - y; col = x + off;
         } else if (nz === -1) {
-          face = 'B'; row = 1 - y; col = 1 - x;
+          face = 'B'; row = off - y; col = off - x;
         } else if (nx === 1) {
-          face = 'R'; row = 1 - y; col = 1 - z;
+          face = 'R'; row = off - y; col = off - z;
         } else if (nx === -1) {
-          face = 'L'; row = 1 - y; col = z + 1;
+          face = 'L'; row = off - y; col = z + off;
         } else {
           continue;
         }
-        const base = FACE_ORDER.indexOf(face) * 9;
-        if (row >= 0 && row < 3 && col >= 0 && col < 3) {
-          out[base + row * 3 + col] = s.color;
+        const r = Math.round(row);
+        const cl = Math.round(col);
+        const base = FACE_ORDER.indexOf(face) * n * n;
+        if (r >= 0 && r < n && cl >= 0 && cl < n) {
+          out[base + r * n + cl] = s.color;
         }
       }
     }
@@ -842,12 +878,13 @@ export class Cube3D {
   }
 
   isSolved(): boolean {
+    const per = this.order * this.order;
     const f = this.getFacelets();
-    if (f.length !== 54) return false;
+    if (f.length !== per * 6) return false;
     for (let i = 0; i < 6; i++) {
-      const center = f[i * 9 + 4];
-      for (let j = 0; j < 9; j++) {
-        if (f[i * 9 + j] !== center) return false;
+      const first = f[i * per];
+      for (let j = 1; j < per; j++) {
+        if (f[i * per + j] !== first) return false;
       }
     }
     return true;

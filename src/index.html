@@ -3,17 +3,66 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>魔方 · 三阶魔方小游戏</title>
+  <title>魔方 · 3D 魔方小游戏</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body>
+<body data-view="home">
+  <div id="home-view" class="home-view">
+    <div class="home-bg" aria-hidden="true"><span class="orb orb-a"></span><span class="orb orb-b"></span></div>
+    <header class="home-top">
+      <div class="home-brand">
+        <span class="brand-icon">魔</span>
+        <span class="home-brand-text">魔方 <em>CUBE</em></span>
+      </div>
+      <button id="home-settings" class="btn btn-ghost btn-small">设置</button>
+    </header>
+    <main class="home-main">
+      <section class="home-hero">
+        <p class="home-kicker">3D RUBIK'S CUBE</p>
+        <h1>转一转，<span>复原它</span></h1>
+        <p class="home-sub">右键拖拽转视角，左键在魔方上滑着拧层。选一颗魔方，开始今天的脑力小挑战。</p>
+      </section>
+      <section class="mode-cards">
+        <div class="mode-card" data-mode="3" role="button" tabindex="0">
+          <div class="mode-art mode-art-3" aria-hidden="true">
+            <i class="c-red"></i><i class="c-green"></i><i class="c-yellow"></i>
+            <i class="c-blue"></i><i class="c-orange"></i><i class="c-white"></i>
+            <i class="c-yellow"></i><i class="c-red"></i><i class="c-green"></i>
+          </div>
+          <div class="mode-body">
+            <div class="mode-head"><h2>三阶魔方</h2><span class="mode-tag">经典</span></div>
+            <p>6 面 54 块，打乱后自己拧回来。内置 7 步层先法公式教程，一步步教你还原。</p>
+            <div class="mode-feats"><span>拖拽拧层</span><span>公式教程</span><span>撤销操作</span></div>
+            <div class="mode-record" id="record-3">暂无最佳成绩</div>
+            <div class="mode-enter">开始游戏 <span>→</span></div>
+          </div>
+        </div>
+        <div class="mode-card" data-mode="2" role="button" tabindex="0">
+          <div class="mode-art mode-art-2" aria-hidden="true">
+            <i class="c-red"></i><i class="c-yellow"></i>
+            <i class="c-blue"></i><i class="c-green"></i>
+          </div>
+          <div class="mode-body">
+            <div class="mode-head"><h2>二阶魔方</h2><span class="mode-tag">轻快</span></div>
+            <p>6 面 24 块，只有 8 个角块。步数更少节奏更快，随时来一局。</p>
+            <div class="mode-feats"><span>拖拽拧层</span><span>自动复原</span><span>撤销操作</span></div>
+            <div class="mode-record" id="record-2">暂无最佳成绩</div>
+            <div class="mode-enter">开始游戏 <span>→</span></div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="home-foot">Electron + Three.js · 键盘 U D L R F B 也能拧</footer>
+  </div>
+
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <span class="brand-icon">3³</span>
+        <button id="btn-home" class="btn btn-small btn-ghost home-back" title="返回主界面">← 首页</button>
+        <span class="brand-icon" id="brand-icon">3³</span>
         <div>
-          <h1>三阶魔方</h1>
-          <p>右键拖拽转视角 · 左键在魔方上滑动拧层</p>
+          <h1 id="game-title">三阶魔方</h1>
+          <p id="game-subtitle">右键拖拽转视角 · 左键在魔方上滑动拧层</p>
         </div>
       </div>
       <div class="stats">
@@ -24,8 +73,10 @@
     </header>
 
     <main class="layout">
-      <section class="stage">
-        <div id="canvas-host" class="canvas-host"><div id="demo-layer" class="demo-layer"></div></div>
+      <section class="stage" id="stage">
+        <div id="canvas-host-3" class="canvas-host active"></div>
+        <div id="canvas-host-2" class="canvas-host"></div>
+        <div id="demo-layer" class="demo-layer"></div>
         <button id="btn-reset-view" class="view-reset" title="重置视角">↺ 重置视角</button>
         <div id="demo-bar" class="demo-bar hidden">
           <div class="demo-info">

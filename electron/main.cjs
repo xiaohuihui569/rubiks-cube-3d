@@ -50,7 +50,7 @@ async function createWindow() {
     minWidth: 1040,
     minHeight: 700,
     backgroundColor: '#f4f6fa',
-    title: '魔方 · 三阶魔方小游戏',
+    title: '魔方 · 3D 魔方小游戏',
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,

@@ -1,15 +1,16 @@
 {
   "name": "rubiks-cube-win11",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Win11 3x3 Rubik's Cube game",
+  "description": "Win11 3D Rubik's Cube game (3x3 & 2x2)",
   "author": "小辉辉",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "start": "electron .",
-    "pack": "npm run build && electron-builder --win portable"
+    "pack": "npm run build && electron-builder --win",
+    "pack:portable": "npm run build && electron-builder --win portable"
   },
   "dependencies": {
     "@turnwise/cube-solver": "^1.0.1",
@@ -34,10 +35,20 @@
       "dist/**/*",
       "package.json"
     ],
-    "artifactName": "RubiksCube-${version}-win11-portable.${ext}",
+    "artifactName": "RubiksCube-${version}-win11-x64.${ext}",
     "win": {
-      "target": "portable",
+      "target": ["nsis", "zip"],
       "icon": "resources/icon.ico"
+    },
+    "nsis": {
+      "artifactName": "RubiksCube-Setup-${version}-win11-x64.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "魔方",
+      "runAfterFinish": true
     }
   }
 }

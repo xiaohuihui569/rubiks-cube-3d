@@ -1,41 +1,23 @@
 import { AudioEngine } from './audio/AudioEngine';
-import { Cube3D, type HighlightRule } from './cube/Cube3D';
+import { Cube3D, type CubeOrder, type HighlightRule } from './cube/Cube3D';
 import { SolverClient } from './cube/SolverClient';
-import { FACES, FACE_LABEL, formatMoves, generateScramble, invertMove, invertSequence, parseMoves, parseSetupMoves, type Face, type Move, type SetupMove } from './cube/notation';
+import {
+  FACES, FACE_LABEL, formatMoves, invertMove, invertSequence, parseMoves, parseSetupMoves,
+  type Face, type Move, type SetupMove,
+} from './cube/notation';
+import { CubeGame } from './game/CubeGame';
 import { loadSettings, SettingsPanel, type GameSettings } from './ui/Settings';
 import { TutorialPanel, type TutorialStep } from './ui/Tutorial';
+import { $, fmtTime, setButtonsEnabled, toast } from './ui/dom';
 
-type Mode = 'idle' | 'scrambling' | 'solving' | 'demo';
-
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-
-const canvasHost = $('canvas-host');
-const demoLayer = $('demo-layer');
-const cube = new Cube3D(canvasHost);
-cube.onLayerTurn = (move) => void onManualMove(move);
-/** 教程演示用独立魔方：和玩家当前的魔方完全隔离，怎么看演示都不动主魔方 */
-let demoCube: Cube3D | null = null;
-function ensureDemoCube(): Cube3D {
-  canvasHost.classList.add('demo-on');
-  if (!demoCube) {
-    demoCube = new Cube3D(demoLayer);
-    demoCube.setAutoRotate(false);
-  }
-  demoCube.setSpeed(settings.speed);
-  demoCube.resize();
-  return demoCube;
-}
 const audio = new AudioEngine();
 const solver = new SolverClient();
 let settings: GameSettings = loadSettings();
 
-let mode: Mode = 'idle';
-let scrambleMoves: Move[] = [];
-let manualMoves: Move[] = [];
-let timerStart: number | null = null;
-let timerEnd: number | null = null;
-let toastTimer = 0;
-/** 进入教程演示前暂存玩家的计时，退出演示后接着算（演示期间不计时） */
+let activeOrder: CubeOrder = 3;
+/** 教程演示用独立魔方：和玩家当前的魔方完全隔离，怎么看演示都不动主魔方 */
+let demoCube: Cube3D | null = null;
+/** 进入教程演示前暂存玩家三阶的计时，退出演示后接着算（演示期间不计时） */
 let timerPaused: { start: number | null; end: number | null; at: number } | null = null;
 
 const FACE_HINT: Record<Face, string> = {
@@ -68,58 +50,86 @@ let demoToken = 0;
 let demoLoop = 0;
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 
+/* ---------- 最佳成绩（按模式分别保存） ---------- */
+
+const RECORD_KEY = 'rubik-records-v1';
+interface RecordEntry { time: number; moves: number }
+type RecordBook = Partial<Record<'2' | '3', RecordEntry>>;
+
+function loadRecords(): RecordBook {
+  try {
+    const raw = localStorage.getItem(RECORD_KEY);
+    return raw ? (JSON.parse(raw) as RecordBook) : {};
+  } catch {
+    return {};
+  }
+}
+
+function renderRecords(): void {
+  const book = loadRecords();
+  for (const order of ['2', '3'] as const) {
+    const el = document.getElementById(`record-${order}`);
+    if (!el) continue;
+    const rec = book[order];
+    el.textContent = rec
+      ? `最佳成绩 ${fmtTime(rec.time)} · ${rec.moves} 步`
+      : '暂无最佳成绩，去创造第一个吧';
+  }
+}
+
+function saveRecord(order: CubeOrder, timeMs: number, moves: number): void {
+  const book = loadRecords();
+  const key = String(order) as '2' | '3';
+  const cur = book[key];
+  if (!cur || timeMs < cur.time) {
+    book[key] = { time: timeMs, moves };
+    try {
+      localStorage.setItem(RECORD_KEY, JSON.stringify(book));
+    } catch { /* ignore quota errors */ }
+  }
+  renderRecords();
+}
+
+/* ---------- 三阶 / 二阶 对局实例 ---------- */
+
+const game3 = new CubeGame({
+  order: 3,
+  host: $('canvas-host-3'),
+  audio,
+  solver,
+  getSettings: () => settings,
+  isActive: () => activeOrder === 3 && document.body.dataset.view === 'game',
+  onRecord: (time, moves) => saveRecord(3, time, moves),
+  demoStatus: () => {
+    if (!demo) return '演示中';
+    if (demo.index >= demo.moves.length) return '演示完成';
+    if (demo.playing || demo.busy) return '演示中';
+    return demo.index === 0 ? '待开始' : '已暂停';
+  },
+});
+
+const game2 = new CubeGame({
+  order: 2,
+  host: $('canvas-host-2'),
+  audio,
+  solver,
+  getSettings: () => settings,
+  isActive: () => activeOrder === 2 && document.body.dataset.view === 'game',
+  onRecord: (time, moves) => saveRecord(2, time, moves),
+});
+
+const gameByOrder: Record<CubeOrder, CubeGame> = { 2: game2, 3: game3 };
+const activeGame = (): CubeGame => gameByOrder[activeOrder];
+
 function applySettings(s: GameSettings): void {
   settings = s;
   document.body.dataset.theme = s.theme;
-  cube.setSpeed(s.speed);
-  cube.setAutoRotate(s.autoRotate);
+  for (const g of [game3, game2]) {
+    g.cube.setSpeed(s.speed);
+    g.cube.setAutoRotate(s.autoRotate);
+  }
   demoCube?.setSpeed(s.speed);
   audio.applySettings(s);
-}
-
-function toast(msg: string, ms = 2200): void {
-  const el = $('toast');
-  el.textContent = msg;
-  el.classList.add('show');
-  window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => el.classList.remove('show'), ms);
-}
-
-function fmtTime(ms: number): string {
-  const total = Math.max(0, ms) / 1000;
-  const m = Math.floor(total / 60);
-  const s = Math.floor(total % 60);
-  const d = Math.floor((total * 10) % 10);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${d}`;
-}
-
-function updateHud(): void {
-  $('stat-time').textContent = fmtTime(
-    timerEnd !== null ? timerEnd - (timerStart ?? timerEnd) : timerStart !== null ? performance.now() - timerStart : 0,
-  );
-  $('stat-moves').textContent = String(manualMoves.length);
-  const undoBtn = $('btn-undo') as HTMLButtonElement | null;
-  if (undoBtn) undoBtn.disabled = mode !== 'idle' || manualMoves.length === 0;
-  $('stat-status').textContent =
-    mode === 'scrambling' ? '打乱中' :
-    mode === 'solving' ? '求解中' :
-    mode === 'demo' ? (demo && demo.index >= demo.moves.length
-      ? '演示完成'
-      : demo && (demo.playing || demo.busy) ? '演示中'
-      : demo && demo.index === 0 ? '待开始' : '已暂停') :
-    cube.isBusy ? '转动中' : cube.isSolved() ? '已复原' : '已打乱';
-  const recorded = [...scrambleMoves, ...manualMoves];
-  $('log-moves').textContent = recorded.length ? formatMoves(recorded) : '暂无';
-}
-
-function setButtonsEnabled(enabled: boolean): void {
-  document.querySelectorAll<HTMLButtonElement>('.actions .btn, .move-btn').forEach((b) => {
-    if (b.id === 'btn-tutorial') {
-      b.disabled = false;
-      return;
-    }
-    b.disabled = !enabled;
-  });
 }
 
 function unlockAudioOnce(): void {
@@ -129,6 +139,55 @@ function unlockAudioOnce(): void {
 }
 window.addEventListener('pointerdown', unlockAudioOnce);
 window.addEventListener('keydown', unlockAudioOnce);
+
+/* ---------- 主界面 / 游戏界面切换 ---------- */
+
+const MODE_META: Record<CubeOrder, { icon: string; title: string; subtitle: string }> = {
+  3: {
+    icon: '3³',
+    title: '三阶魔方',
+    subtitle: '右键拖拽转视角 · 左键在魔方上滑动拧层',
+  },
+  2: {
+    icon: '2²',
+    title: '二阶魔方',
+    subtitle: '6 面 24 块 · 右键拖拽转视角 · 左键在魔方上滑动拧层',
+  },
+};
+
+function applyViewClass(): void {
+  $('canvas-host-3').classList.toggle('active', activeOrder === 3);
+  $('canvas-host-2').classList.toggle('active', activeOrder === 2);
+  const meta = MODE_META[activeOrder];
+  $('brand-icon').textContent = meta.icon;
+  $('game-title').textContent = meta.title;
+  $('game-subtitle').textContent = meta.subtitle;
+  const tut = $('btn-tutorial');
+  tut.style.display = activeOrder === 3 ? '' : 'none';
+}
+
+function showHome(): void {
+  if (demo) stopDemo(true);
+  closeModals();
+  audio.playClick();
+  $('toast').classList.remove('show');
+  document.body.dataset.view = 'home';
+  renderRecords();
+}
+
+function startMode(order: CubeOrder): void {
+  if (demo) stopDemo(true);
+  closeModals();
+  audio.playClick();
+  activeOrder = order;
+  document.body.dataset.view = 'game';
+  applyViewClass();
+  // 界面显示出来之后再适配一次画布尺寸
+  const g = activeGame();
+  g.cube.resize();
+  g.updateHud();
+  setButtonsEnabled(g.mode === 'idle');
+}
 
 function buildMovePad(): void {
   const pad = $('move-pad');
@@ -144,117 +203,23 @@ function buildMovePad(): void {
       btn.className = 'move-btn';
       btn.innerHTML = `${move}<small>${label}</small>`;
       btn.title = `${FACE_LABEL[face]} ${label}（快捷键 ${move}）`;
-      btn.addEventListener('click', () => onManualMove(move));
+      btn.addEventListener('click', () => void activeGame().onManualMove(move));
       pad.appendChild(btn);
     }
   }
 }
 
-async function onManualMove(move: Move): Promise<void> {
-  if (mode !== 'idle' || cube.isBusy) return;
-  audio.playClick();
-  // 复原后又继续拧，取消结算继续计时
-  if (timerEnd !== null) timerEnd = null;
-  if (timerStart === null) timerStart = performance.now();
-  manualMoves.push(move);
-  updateHud();
-  await cube.enqueue([move], () => audio.playTurn());
-  updateHud();
-  if (cube.isSolved()) {
-    timerEnd = performance.now();
-    audio.playWin();
-    toast('复原成功！太厉害啦');
-    updateHud();
-  }
-}
+/* ---------- 公式教程演示（仅三阶） ---------- */
 
-/** 撤销上一步手动操作（支持连点连续后退，自动排队转回逆操作） */
-async function doUndo(): Promise<void> {
-  if (mode !== 'idle' || manualMoves.length === 0) return;
-  const last = manualMoves.pop()!;
-  audio.playClick();
-  updateHud();
-  // 处理中允许继续点撤销：逆操作按顺序接在转动队列后面
-  await cube.enqueue([invertMove(last)], () => audio.playTurn());
-  if (timerEnd !== null) timerEnd = null;
-  if (manualMoves.length === 0) {
-    timerStart = null;
-    timerEnd = null;
-  } else if (cube.isSolved()) {
-    timerEnd = performance.now();
+function ensureDemoCube(): Cube3D {
+  $('stage').classList.add('demo-on');
+  if (!demoCube) {
+    demoCube = new Cube3D($('demo-layer'), { order: 3 });
+    demoCube.setAutoRotate(false);
   }
-  updateHud();
-}
-
-async function doScramble(): Promise<void> {
-  if (mode !== 'idle' || cube.isBusy) return;
-  mode = 'scrambling';
-  setButtonsEnabled(false);
-  cube.clearHighlight();
-  cube.reset();
-  audio.playClick();
-  scrambleMoves = generateScramble(settings.scrambleLength);
-  manualMoves = [];
-  timerStart = null;
-  timerEnd = null;
-  $('log-solution').textContent = '暂无';
-  updateHud();
-  await cube.enqueue(scrambleMoves, () => audio.playTurn());
-  mode = 'idle';
-  setButtonsEnabled(true);
-  timerStart = performance.now();
-  toast(`已打乱 ${scrambleMoves.length} 步，开始复原吧`);
-  updateHud();
-}
-
-async function doSolve(): Promise<void> {
-  if (mode !== 'idle' || cube.isBusy) return;
-  if (cube.isSolved()) {
-    toast('魔方已经复原啦');
-    return;
-  }
-  mode = 'solving';
-  setButtonsEnabled(false);
-  audio.playClick();
-  $('stat-status').textContent = '求解中…';
-  let solution: Move[];
-  try {
-    solution = await solver.solve(cube.getFacelets());
-  } catch (err) {
-    mode = 'idle';
-    setButtonsEnabled(true);
-    toast(`求解失败：${err instanceof Error ? err.message : String(err)}`, 3500);
-    updateHud();
-    return;
-  }
-  $('log-solution').textContent = solution.length ? formatMoves(solution) : '已复原';
-  if (solution.length) {
-    await cube.enqueue(solution, () => audio.playTurn());
-  }
-  mode = 'idle';
-  setButtonsEnabled(true);
-  if (cube.isSolved()) {
-    timerEnd = performance.now();
-    audio.playWin();
-    toast('自动复原完成');
-  } else {
-    toast('复原结果异常，请重试', 3500);
-  }
-  updateHud();
-}
-
-function doReset(): void {
-  if (mode !== 'idle' || cube.isBusy) return;
-  cube.clearHighlight();
-  cube.reset();
-  scrambleMoves = [];
-  manualMoves = [];
-  timerStart = null;
-  timerEnd = null;
-  $('log-solution').textContent = '暂无';
-  audio.playClick();
-  toast('已重置为复原状态');
-  updateHud();
+  demoCube.setSpeed(settings.speed);
+  demoCube.resize();
+  return demoCube;
 }
 
 function renderDemoBar(): void {
@@ -379,22 +344,22 @@ async function holdThenPlay(token: number): Promise<void> {
 function cleanupDemoUI(msg: string): void {
   demo = null;
   demoCube?.clearHighlight();
-  canvasHost.classList.remove('demo-on');
-  mode = 'idle';
+  $('stage').classList.remove('demo-on');
+  game3.mode = 'idle';
   setButtonsEnabled(true);
   $('demo-bar').classList.add('hidden');
   $('btn-reset-view').style.display = '';
-  // 恢复玩家的计时（把看演示的时间扣掉）
+  // 恢复玩家三阶的计时（把看演示的时间扣掉）
   if (timerPaused) {
-    timerStart = timerPaused.start;
-    timerEnd = timerPaused.end;
-    if (timerStart !== null && timerEnd === null) {
-      timerStart += performance.now() - timerPaused.at;
+    game3.timerStart = timerPaused.start;
+    game3.timerEnd = timerPaused.end;
+    if (game3.timerStart !== null && game3.timerEnd === null) {
+      game3.timerStart += performance.now() - timerPaused.at;
     }
     timerPaused = null;
   }
   if (msg) toast(msg);
-  updateHud();
+  game3.updateHud();
 }
 
 function stopDemo(silent = false): void {
@@ -418,15 +383,22 @@ function replayDemo(autoPlay: boolean): void {
   demoCube.applyInstant(d.setup);
   demoCube.captureInitialMarks(d.pendingHighlight, d.resultHighlight);
   renderDemoBar();
-  updateHud();
+  game3.updateHud();
   if (autoPlay) void holdThenPlay(d.token);
   else if (d.focus) void demoCube.focusFace(d.focusFace, () => !demo || demo.token !== d.token);
 }
 
 async function startDemo(step: TutorialStep): Promise<void> {
-  if (cube.isBusy || mode === 'scrambling' || mode === 'solving') {
+  if (game3.cube.isBusy || game3.mode === 'scrambling' || game3.mode === 'solving') {
     toast('等当前这一步转完再看演示哦');
     return;
+  }
+  if (activeOrder !== 3 || document.body.dataset.view !== 'game') {
+    // 教程入口只在三阶游戏界面里，这里兜底切回三阶
+    activeOrder = 3;
+    document.body.dataset.view = 'game';
+    applyViewClass();
+    game3.cube.resize();
   }
   if (demo) stopDemo(true);
   const setup = parseSetupMoves(step.setup);
@@ -456,12 +428,12 @@ async function startDemo(step: TutorialStep): Promise<void> {
     resultFocused: false,
     token,
   };
-  mode = 'demo';
-  // 演示期间暂停玩家计时，玩家当前魔方、步数、记录、状态全部原样保留
-  timerPaused = { start: timerStart, end: timerEnd, at: performance.now() };
-  if (timerStart !== null && timerEnd === null) {
-    timerStart = null;
-    timerEnd = null;
+  game3.mode = 'demo';
+  // 演示期间暂停玩家三阶计时，玩家当前魔方、步数、记录、状态全部原样保留
+  timerPaused = { start: game3.timerStart, end: game3.timerEnd, at: performance.now() };
+  if (game3.timerStart !== null && game3.timerEnd === null) {
+    game3.timerStart = null;
+    game3.timerEnd = null;
   }
   setButtonsEnabled(false);
   $('btn-reset-view').style.display = 'none';
@@ -471,10 +443,12 @@ async function startDemo(step: TutorialStep): Promise<void> {
   dc.captureInitialMarks(step.pendingHighlight, step.resultHighlight);
   $('demo-bar').classList.remove('hidden');
   renderDemoBar();
-  updateHud();
+  game3.updateHud();
   // 先展示初始局面并聚焦目标面，停留 3.5 秒后自动开始演示
   void holdThenPlay(token);
 }
+
+/* ---------- 弹窗与事件 ---------- */
 
 function openModal(id: string): void {
   $(`${id}-modal`).classList.remove('hidden');
@@ -484,13 +458,27 @@ function closeModals(): void {
   $('tutorial-modal').classList.add('hidden');
 }
 
-$('btn-scramble').addEventListener('click', () => void doScramble());
-$('btn-solve').addEventListener('click', () => void doSolve());
-$('btn-reset').addEventListener('click', doReset);
-$('btn-undo').addEventListener('click', () => void doUndo());
+$('btn-home').addEventListener('click', showHome);
+$('home-settings').addEventListener('click', () => { audio.playClick(); openModal('settings'); });
+document.querySelectorAll<HTMLElement>('.mode-card').forEach((card) => {
+  const order = Number(card.dataset.mode) as CubeOrder;
+  const enter = () => startMode(order);
+  card.addEventListener('click', enter);
+  card.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      enter();
+    }
+  });
+});
+
+$('btn-scramble').addEventListener('click', () => void activeGame().scramble());
+$('btn-solve').addEventListener('click', () => void activeGame().solve());
+$('btn-reset').addEventListener('click', () => activeGame().reset());
+$('btn-undo').addEventListener('click', () => void activeGame().undo());
 $('btn-settings').addEventListener('click', () => { audio.playClick(); openModal('settings'); });
 $('btn-tutorial').addEventListener('click', () => { audio.playClick(); openModal('tutorial'); });
-$('btn-reset-view').addEventListener('click', () => { audio.playClick(); cube.resetView(); });
+$('btn-reset-view').addEventListener('click', () => { audio.playClick(); activeGame().cube.resetView(); });
 $('demo-prev').addEventListener('click', () => {
   const d = demo;
   if (!d || d.busy || d.index === 0) return;
@@ -537,10 +525,14 @@ window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeModals();
     return;
   }
+  if (document.body.dataset.view === 'home') {
+    if (e.key === '3' || e.key === '2') startMode(Number(e.key) as CubeOrder);
+    return;
+  }
   if (e.key === 'Escape' && demo) { stopDemo(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault();
-    void doUndo();
+    void activeGame().undo();
     return;
   }
   if (e.ctrlKey || e.metaKey) return;
@@ -548,27 +540,35 @@ window.addEventListener('keydown', (e) => {
   if (!FACES.includes(face as typeof FACES[number])) return;
   e.preventDefault();
   const suffix = e.altKey ? '2' : e.shiftKey ? "'" : '';
-  void onManualMove(`${face}${suffix}` as Move);
+  void activeGame().onManualMove(`${face}${suffix}` as Move);
 });
 
 buildMovePad();
 applySettings(settings);
 new SettingsPanel($('settings-content'), settings, applySettings);
 new TutorialPanel($('tutorial-content'), (step) => void startDemo(step));
-setInterval(updateHud, 100);
-updateHud();
+document.body.dataset.view = 'home';
+renderRecords();
+applyViewClass();
+setInterval(() => activeGame().updateHud(), 100);
 
 // 便于调试与自动化测试
 (window as unknown as Record<string, unknown>).__cubeApp = {
-  cube,
-  getDemoCube: () => demoCube,
+  cube: game3.cube,
+  game3,
+  game2,
+  get activeGame() { return activeGame(); },
+  get activeOrder() { return activeOrder; },
   solver,
-  doScramble,
-  doSolve,
-  doReset,
+  showHome,
+  startMode,
+  doScramble: () => game3.scramble(),
+  doSolve: () => game3.solve(),
+  doReset: () => game3.reset(),
   startDemo,
   invertSequence,
-  getFacelets: () => cube.getFacelets(),
-  isSolved: () => cube.isSolved(),
+  formatMoves,
+  getFacelets: () => game3.cube.getFacelets(),
+  isSolved: () => game3.cube.isSolved(),
   getDemo: () => demo ? { index: demo.index, total: demo.moves.length, playing: demo.playing, busy: demo.busy } : null,
 };
