@@ -2,6 +2,12 @@
 
 一个面向 Windows 11 的三阶魔方桌面小游戏，使用 **Electron + Three.js + TypeScript + Vite** 开发。支持鼠标直接拖拽拧层、打乱与自动复原、撤销操作、背景音乐与音效，并内置一套适合新手的「层先法」公式教程，演示过程会慢速播放并用彩色边框标出当前还差的色块。
 
+## 下载使用
+
+不想自己构建的话，可以直接到 GitHub Releases 下载便携版，解压后双击 exe 即可运行：
+
+- [下载便携版压缩包 / exe](https://github.com/xiaohuihui569/rubiks-cube-3d/releases/latest)
+
 ## 功能特性
 
 - **3D 魔方交互**
