@@ -338,6 +338,8 @@ body[data-theme='dark'] .mode-card:focus-visible {
 .mode-card:hover .mode-art { transform: rotate(0deg) scale(1.04); }
 .mode-art-3 { width: 128px; height: 128px; grid-template-columns: repeat(3, 1fr); }
 .mode-art-2 { width: 128px; height: 128px; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.mode-art-4 { width: 128px; height: 128px; grid-template-columns: repeat(4, 1fr); gap: 5px; padding: 10px; }
+.mode-art-4 i { border-radius: 4px; }
 .mode-art i {
   display: block; border-radius: 6px;
   box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.28);
@@ -378,4 +380,46 @@ body[data-theme='dark'] .mode-card:focus-visible {
   .home-view { padding: 20px 22px 16px; }
   .mode-cards { grid-template-columns: minmax(0, 400px); }
   .home-main { gap: 24px; }
+}
+
+/* ---------- 主界面三张模式卡片 ---------- */
+.mode-cards { grid-template-columns: repeat(4, minmax(0, 268px)); gap: 14px; }
+.mode-card { padding: 20px 16px 18px; gap: 12px; }
+.mode-art-p { width: 128px; height: 128px; padding: 10px; display: grid; place-items: center; }
+.mode-art-p svg { display: block; width: 108px; height: 108px; }
+.mode-body p { font-size: 12.5px; }
+.home-main { gap: 30px; }
+
+/* ---------- 四阶层数选择条 ---------- */
+.layer-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.layer-bar.hidden { display: none; }
+.layer-btn {
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface-soft);
+  color: var(--text); padding: 5px 2px; font-size: 12px; font-weight: 650;
+  cursor: pointer; font-family: inherit; transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.layer-btn:hover { border-color: var(--primary); }
+.layer-btn.active { background: var(--primary); color: #fff; border-color: transparent; }
+.layer-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* ---------- 三角魔方手动画板 ---------- */
+.move-pad.p-pad { grid-template-columns: repeat(4, 1fr); gap: 5px; }
+.move-pad.p-pad .move-btn { padding: 5px 2px; }
+.move-pad.p-pad .move-btn.p-tip {
+  border-style: dashed;
+  background: transparent;
+  font-size: 11px;
+}
+.move-pad.p-pad .move-btn.p-tip small { font-size: 9px; }
+.move-pad.p-pad .move-btn.p-tip + .move-btn:not(.p-tip) { margin-left: 0; }
+.move-pad.p-pad .p-gap { grid-column: 1 / -1; height: 2px; }
+
+@media (max-width: 1180px) {
+  .mode-cards { grid-template-columns: repeat(2, minmax(0, 300px)); }
+}
+@media (max-width: 1080px) {
+  .home-view { padding: 20px 22px 16px; }
+}
+@media (max-width: 960px) {
+  .mode-cards { grid-template-columns: minmax(0, 400px); }
 }

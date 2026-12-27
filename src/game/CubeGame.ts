@@ -1,7 +1,7 @@
 import type { AudioEngine } from '../audio/AudioEngine';
 import { Cube3D } from '../cube/Cube3D';
 import type { SolverClient } from '../cube/SolverClient';
-import { formatMoves, generateScramble, invertMove, type Move } from '../cube/notation';
+import { formatMoves, generateScramble, generateScramble4, invertTurn, type Move } from '../cube/notation';
 import { embed2x2As3x3 } from '../cube/twoByTwo';
 import type { GameSettings } from '../ui/Settings';
 import { $, fmtTime, setButtonsEnabled, toast } from '../ui/dom';
@@ -9,7 +9,7 @@ import { $, fmtTime, setButtonsEnabled, toast } from '../ui/dom';
 export type GameMode = 'idle' | 'scrambling' | 'solving' | 'demo';
 
 export interface CubeGameOptions {
-  order: 2 | 3;
+  order: 2 | 3 | 4;
   host: HTMLElement;
   audio: AudioEngine;
   solver: SolverClient;
@@ -28,11 +28,11 @@ export interface CubeGameOptions {
  * 三阶的公式教程演示由主流程单独驱动，这里只负责把 mode 让出来（'demo'）。
  */
 export class CubeGame {
-  readonly order: 2 | 3;
+  readonly order: 2 | 3 | 4;
   readonly cube: Cube3D;
   mode: GameMode = 'idle';
-  scrambleMoves: Move[] = [];
-  manualMoves: Move[] = [];
+  scrambleMoves: string[] = [];
+  manualMoves: string[] = [];
   timerStart: number | null = null;
   timerEnd: number | null = null;
   /** 本局最近一次自动复原的解法记录（切换对局时随 HUD 一起切回） */
@@ -83,7 +83,7 @@ export class CubeGame {
     $('log-solution').textContent = this.solutionText;
   }
 
-  async onManualMove(move: Move): Promise<void> {
+  async onManualMove(move: Move | string): Promise<void> {
     if (this.mode !== 'idle' || this.cube.isBusy) return;
     this.audio.playClick();
     // 复原后又继续拧，取消结算继续计时
@@ -96,7 +96,7 @@ export class CubeGame {
     if (this.cube.isSolved()) {
       this.timerEnd = performance.now();
       this.audio.playWin();
-      toast(this.order === 2 ? '二阶复原成功！好快呀' : '复原成功！太厉害啦');
+      toast(this.order === 2 ? '二阶复原成功！好快呀' : this.order === 4 ? '四阶复原成功！太厉害了' : '复原成功！太厉害啦');
       if (this.scrambleMoves.length > 0 && this.timerStart !== null) {
         this.opts.onRecord?.(this.timerEnd - this.timerStart, this.manualMoves.length);
       }
@@ -111,7 +111,7 @@ export class CubeGame {
     this.audio.playClick();
     this.updateHud();
     // 处理中允许继续点撤销：逆操作按顺序接在转动队列后面
-    await this.cube.enqueue([invertMove(last)], () => this.audio.playTurn());
+    await this.cube.enqueue([invertTurn(last)], () => this.audio.playTurn());
     if (this.timerEnd !== null) this.timerEnd = null;
     if (this.manualMoves.length === 0) {
       this.timerStart = null;
@@ -129,11 +129,14 @@ export class CubeGame {
     this.cube.clearHighlight();
     this.cube.reset();
     this.audio.playClick();
-    this.scrambleMoves = generateScramble(this.opts.getSettings().scrambleLength);
+    this.scrambleMoves =
+      this.order === 4
+        ? generateScramble4(this.opts.getSettings().scrambleLength * 2)
+        : generateScramble(this.opts.getSettings().scrambleLength);
     this.manualMoves = [];
     this.timerStart = null;
     this.timerEnd = null;
-    this.solutionText = '暂无';
+    this.solutionText = this.order === 4 ? '四阶暂不支持自动复原' : '暂无';
     this.updateHud();
     await this.cube.enqueue(this.scrambleMoves, () => this.audio.playTurn());
     this.mode = 'idle';
@@ -144,6 +147,10 @@ export class CubeGame {
   }
 
   async solve(): Promise<void> {
+    if (this.order === 4) {
+      toast('四阶魔方暂不支持自动复原，可以自己拧回来哦', 2600);
+      return;
+    }
     if (this.mode !== 'idle' || this.cube.isBusy) return;
     if (this.cube.isSolved()) {
       toast('魔方已经复原啦');

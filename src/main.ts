@@ -1,20 +1,30 @@
 import { AudioEngine } from './audio/AudioEngine';
-import { Cube3D, type CubeOrder, type HighlightRule } from './cube/Cube3D';
+import { Cube3D, type HighlightRule } from './cube/Cube3D';
 import { SolverClient } from './cube/SolverClient';
 import {
   FACES, FACE_LABEL, formatMoves, invertMove, invertSequence, parseMoves, parseSetupMoves,
-  type Face, type Move, type SetupMove,
+  turn4Notation, type Face, type LayerMode4, type Move, type SetupMove, type Suffix,
 } from './cube/notation';
 import { CubeGame } from './game/CubeGame';
+import { PyramidGame } from './game/PyramidGame';
+import { PyraminxSolverClient } from './cube/PyraminxSolverClient';
+import { P_FACES, type PFace } from './cube/pyraminxLogic';
 import { loadSettings, SettingsPanel, type GameSettings } from './ui/Settings';
 import { TutorialPanel, type TutorialStep } from './ui/Tutorial';
 import { $, fmtTime, setButtonsEnabled, toast } from './ui/dom';
 
 const audio = new AudioEngine();
 const solver = new SolverClient();
+/** 三角魔方求解器：独立 Worker + 预计算最优解距离表 */
+const pyraminxTableUrl = new URL('pyraminx-dist.bin', document.baseURI).href;
+const pSolver = new PyraminxSolverClient(pyraminxTableUrl);
 let settings: GameSettings = loadSettings();
 
-let activeOrder: CubeOrder = 3;
+/** 当前模式：三阶 / 二阶 / 三角（Pyraminx）/ 四阶 */
+type ModeId = '3' | '2' | 'p' | '4';
+let activeMode: ModeId = '3';
+/** 四阶当前选择的层数模式：决定面按钮 / 拖动默认转几层 */
+let layerMode4: LayerMode4 = 'outer';
 /** 教程演示用独立魔方：和玩家当前的魔方完全隔离，怎么看演示都不动主魔方 */
 let demoCube: Cube3D | null = null;
 /** 进入教程演示前暂存玩家三阶的计时，退出演示后接着算（演示期间不计时） */
@@ -54,7 +64,7 @@ const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
 
 const RECORD_KEY = 'rubik-records-v1';
 interface RecordEntry { time: number; moves: number }
-type RecordBook = Partial<Record<'2' | '3', RecordEntry>>;
+type RecordBook = Partial<Record<ModeId, RecordEntry>>;
 
 function loadRecords(): RecordBook {
   try {
@@ -67,19 +77,19 @@ function loadRecords(): RecordBook {
 
 function renderRecords(): void {
   const book = loadRecords();
-  for (const order of ['2', '3'] as const) {
-    const el = document.getElementById(`record-${order}`);
+  for (const mode of ['3', '2', 'p', '4'] as const) {
+    const el = document.getElementById(`record-${mode}`);
     if (!el) continue;
-    const rec = book[order];
+    const rec = book[mode];
     el.textContent = rec
       ? `最佳成绩 ${fmtTime(rec.time)} · ${rec.moves} 步`
       : '暂无最佳成绩，去创造第一个吧';
   }
 }
 
-function saveRecord(order: CubeOrder, timeMs: number, moves: number): void {
+function saveRecord(mode: ModeId, timeMs: number, moves: number): void {
   const book = loadRecords();
-  const key = String(order) as '2' | '3';
+  const key: ModeId = mode;
   const cur = book[key];
   if (!cur || timeMs < cur.time) {
     book[key] = { time: timeMs, moves };
@@ -90,7 +100,7 @@ function saveRecord(order: CubeOrder, timeMs: number, moves: number): void {
   renderRecords();
 }
 
-/* ---------- 三阶 / 二阶 对局实例 ---------- */
+/* ---------- 三阶 / 二阶 / 三角 对局实例 ---------- */
 
 const game3 = new CubeGame({
   order: 3,
@@ -98,8 +108,8 @@ const game3 = new CubeGame({
   audio,
   solver,
   getSettings: () => settings,
-  isActive: () => activeOrder === 3 && document.body.dataset.view === 'game',
-  onRecord: (time, moves) => saveRecord(3, time, moves),
+  isActive: () => activeMode === '3' && document.body.dataset.view === 'game',
+  onRecord: (time, moves) => saveRecord('3', time, moves),
   demoStatus: () => {
     if (!demo) return '演示中';
     if (demo.index >= demo.moves.length) return '演示完成';
@@ -114,17 +124,41 @@ const game2 = new CubeGame({
   audio,
   solver,
   getSettings: () => settings,
-  isActive: () => activeOrder === 2 && document.body.dataset.view === 'game',
-  onRecord: (time, moves) => saveRecord(2, time, moves),
+  isActive: () => activeMode === '2' && document.body.dataset.view === 'game',
+  onRecord: (time, moves) => saveRecord('2', time, moves),
 });
 
-const gameByOrder: Record<CubeOrder, CubeGame> = { 2: game2, 3: game3 };
-const activeGame = (): CubeGame => gameByOrder[activeOrder];
+const gameP = new PyramidGame({
+  host: $('canvas-host-p'),
+  audio,
+  solver: pSolver,
+  getSettings: () => settings,
+  isActive: () => activeMode === 'p' && document.body.dataset.view === 'game',
+  onRecord: (time, moves) => saveRecord('p', time, moves),
+});
+
+const game4 = new CubeGame({
+  order: 4,
+  host: $('canvas-host-4'),
+  audio,
+  solver,
+  getSettings: () => settings,
+  isActive: () => activeMode === '4' && document.body.dataset.view === 'game',
+  onRecord: (time, moves) => saveRecord('4', time, moves),
+});
+
+type AnyGame = CubeGame | PyramidGame;
+const gameByMode: Record<ModeId, AnyGame> = { '3': game3, '2': game2, p: gameP, '4': game4 };
+const activeGame = (): AnyGame => gameByMode[activeMode];
+/** 统一调用手动转动：按当前模式分发给对应类型 */
+function callManualMove(move: string): void {
+  void activeGame().onManualMove(move);
+}
 
 function applySettings(s: GameSettings): void {
   settings = s;
   document.body.dataset.theme = s.theme;
-  for (const g of [game3, game2]) {
+  for (const g of [game3, game2, gameP, game4]) {
     g.cube.setSpeed(s.speed);
     g.cube.setAutoRotate(s.autoRotate);
   }
@@ -142,28 +176,50 @@ window.addEventListener('keydown', unlockAudioOnce);
 
 /* ---------- 主界面 / 游戏界面切换 ---------- */
 
-const MODE_META: Record<CubeOrder, { icon: string; title: string; subtitle: string }> = {
-  3: {
+const MODE_META: Record<ModeId, { icon: string; title: string; subtitle: string }> = {
+  '3': {
     icon: '3³',
     title: '三阶魔方',
     subtitle: '右键拖拽转视角 · 左键在魔方上滑动拧层',
   },
-  2: {
+  '2': {
     icon: '2²',
     title: '二阶魔方',
     subtitle: '6 面 24 块 · 右键拖拽转视角 · 左键在魔方上滑动拧层',
   },
+  p: {
+    icon: '△',
+    title: '三角魔方',
+    subtitle: '左键拖贴纸转魔方 · 拖空白处或右键转视角 · 滚轮缩放',
+  },
+  '4': {
+    icon: '4⁴',
+    title: '四阶魔方',
+    subtitle: '选层数后点面转动 / 左键拖拽拧层，按住 Shift 拖 = 宽转两层',
+  },
 };
 
 function applyViewClass(): void {
-  $('canvas-host-3').classList.toggle('active', activeOrder === 3);
-  $('canvas-host-2').classList.toggle('active', activeOrder === 2);
-  const meta = MODE_META[activeOrder];
+  $('canvas-host-3').classList.toggle('active', activeMode === '3');
+  $('canvas-host-2').classList.toggle('active', activeMode === '2');
+  $('canvas-host-p').classList.toggle('active', activeMode === 'p');
+  $('canvas-host-4').classList.toggle('active', activeMode === '4');
+  const meta = MODE_META[activeMode];
   $('brand-icon').textContent = meta.icon;
   $('game-title').textContent = meta.title;
   $('game-subtitle').textContent = meta.subtitle;
   const tut = $('btn-tutorial');
-  tut.style.display = activeOrder === 3 ? '' : 'none';
+  tut.style.display = activeMode === '3' ? '' : 'none';
+  $('btn-solve').style.display = activeMode === '4' ? 'none' : '';
+  $('layer-bar').classList.toggle('hidden', activeMode !== '4');
+  const hint = $('pad-hint');
+  if (hint) {
+    hint.textContent = activeMode === 'p'
+      ? '按住贴纸拖动 · 也可点按钮或按键'
+      : activeMode === '4'
+        ? '先选转几层 · 拖拽默认拧单层，Shift 拖宽转'
+        : '左键滑魔方 · 按键备用';
+  }
 }
 
 function showHome(): void {
@@ -175,13 +231,14 @@ function showHome(): void {
   renderRecords();
 }
 
-function startMode(order: CubeOrder): void {
+function startMode(mode: ModeId): void {
   if (demo) stopDemo(true);
   closeModals();
   audio.playClick();
-  activeOrder = order;
+  activeMode = mode;
   document.body.dataset.view = 'game';
   applyViewClass();
+  buildMovePad(mode);
   // 界面显示出来之后再适配一次画布尺寸
   const g = activeGame();
   g.cube.resize();
@@ -189,9 +246,72 @@ function startMode(order: CubeOrder): void {
   setButtonsEnabled(g.mode === 'idle');
 }
 
-function buildMovePad(): void {
+function buildMovePad(mode: ModeId): void {
   const pad = $('move-pad');
   pad.innerHTML = '';
+  pad.classList.toggle('p-pad', mode === 'p');
+  if (mode === '4') {
+    buildLayerBar();
+    const modes: Array<[LayerMode4, string, string]> = [
+      ['outer', '1 层', '外层（R / U / F 等），单层转'],
+      ['wide2', '2 层', '宽转：外层 + 相邻内层一起转（Rw / Uw 等）'],
+      ['wide3', '3 层', '三层一起转（3Rw / 3Uw 等）'],
+      ['inner', '内层', '只转靠这一面的中间层（r / u / f 等）'],
+    ];
+    const cur = modes.find(([m]) => m === layerMode4)!;
+    const curSuffix = (f: Face) => turn4Notation(f, layerMode4);
+    for (const face of FACES) {
+      const variants: Array<[Suffix, string]> = [
+        ['', '顺时针'],
+        ["'", '逆时针'],
+        ['2', '180°'],
+      ];
+      for (const [suffix, label] of variants) {
+        const move = `${curSuffix(face)}${suffix}`;
+        const btn = document.createElement('button');
+        btn.className = 'move-btn';
+        btn.innerHTML = `${move}<small>${label}</small>`;
+        btn.title = `四阶 ${cur[2]}：${FACE_LABEL[face]} ${label}（${move}）`;
+        btn.addEventListener('click', () => callManualMove(move));
+        pad.appendChild(btn);
+      }
+    }
+    return;
+  }
+  if (mode === 'p') {
+    // 三角魔方：整角 / 角尖都只能顺/逆时针转 120°
+    for (const face of P_FACES) {
+      const variants: Array<[string, string]> = [
+        [face, '整角顺'],
+        [`${face}'`, '整角逆'],
+      ];
+      for (const [move, label] of variants) {
+        const btn = document.createElement('button');
+        btn.className = 'move-btn';
+        btn.innerHTML = `${move}<small>${label}</small>`;
+        btn.title = `绕 ${face} 顶点整角${label === '整角顺' ? '顺时针' : '逆时针'}转 120°，角尖、轴心块和 3 个棱块一起转（快捷键 ${face}${label === '整角顺' ? '' : '，Shift+' + face}）`;
+        btn.addEventListener('click', () => callManualMove(move));
+        pad.appendChild(btn);
+      }
+    }
+    const tipPos: Record<PFace, string> = { U: '底角', L: '右后角', R: '左后角', B: '前顶角' };
+    P_FACES.forEach((face, idx) => {
+      const lower = face.toLowerCase();
+      const variants: Array<[string, string, string]> = [
+        [lower, '尖角顺', ''],
+        [`${lower}'`, '尖角逆', ' + Shift'],
+      ];
+      for (const [move, label, keySuffix] of variants) {
+        const btn = document.createElement('button');
+        btn.className = 'move-btn p-tip';
+        btn.innerHTML = `${move}<small>${label}</small>`;
+        btn.title = `${tipPos[face]}尖角（${face} 轴）${label === '尖角顺' ? '顺时针' : '逆时针'} 120°（快捷键 ${idx + 1}${keySuffix}）`;
+        btn.addEventListener('click', () => callManualMove(move));
+        pad.appendChild(btn);
+      }
+    });
+    return;
+  }
   for (const face of FACES) {
     const variants: Array<[Move, string]> = [
       [`${face}`, '顺时针'],
@@ -203,9 +323,37 @@ function buildMovePad(): void {
       btn.className = 'move-btn';
       btn.innerHTML = `${move}<small>${label}</small>`;
       btn.title = `${FACE_LABEL[face]} ${label}（快捷键 ${move}）`;
-      btn.addEventListener('click', () => void activeGame().onManualMove(move));
+      btn.addEventListener('click', () => callManualMove(move));
       pad.appendChild(btn);
     }
+  }
+}
+
+/** 四阶层数选择条：切一次，面按钮和键盘就按「1 层 / 2 层 / 3 层 / 内层」的模式转 */
+const LAYER_MODES: Array<{ id: LayerMode4; label: string; desc: string }> = [
+  { id: 'outer', label: '1 层', desc: '外层单层（R / U / F 等）' },
+  { id: 'wide2', label: '2 层', desc: '外两层宽转（Rw / Uw 等）' },
+  { id: 'wide3', label: '3 层', desc: '外三层一起转（3Rw / 3Uw 等）' },
+  { id: 'inner', label: '内层', desc: '只转靠该面的中间层（r / u / f 等）' },
+];
+
+function buildLayerBar(): void {
+  const bar = $('layer-bar');
+  bar.innerHTML = '';
+  for (const m of LAYER_MODES) {
+    const btn = document.createElement('button');
+    btn.className = `layer-btn${m.id === layerMode4 ? ' active' : ''}`;
+    btn.textContent = m.label;
+    btn.title = `四阶：${m.desc}`;
+    btn.dataset.layer = m.id;
+    btn.addEventListener('click', () => {
+      if (layerMode4 === m.id) return;
+      layerMode4 = m.id;
+      audio.playClick();
+      buildMovePad('4');
+      toast(`四阶已切换为 ${m.label}：${m.desc}`, 1800);
+    });
+    bar.appendChild(btn);
   }
 }
 
@@ -393,11 +541,12 @@ async function startDemo(step: TutorialStep): Promise<void> {
     toast('等当前这一步转完再看演示哦');
     return;
   }
-  if (activeOrder !== 3 || document.body.dataset.view !== 'game') {
+  if (activeMode !== '3' || document.body.dataset.view !== 'game') {
     // 教程入口只在三阶游戏界面里，这里兜底切回三阶
-    activeOrder = 3;
+    activeMode = '3';
     document.body.dataset.view = 'game';
     applyViewClass();
+    buildMovePad('3');
     game3.cube.resize();
   }
   if (demo) stopDemo(true);
@@ -461,8 +610,8 @@ function closeModals(): void {
 $('btn-home').addEventListener('click', showHome);
 $('home-settings').addEventListener('click', () => { audio.playClick(); openModal('settings'); });
 document.querySelectorAll<HTMLElement>('.mode-card').forEach((card) => {
-  const order = Number(card.dataset.mode) as CubeOrder;
-  const enter = () => startMode(order);
+  const mode = card.dataset.mode as ModeId;
+  const enter = () => startMode(mode);
   card.addEventListener('click', enter);
   card.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -526,7 +675,8 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (document.body.dataset.view === 'home') {
-    if (e.key === '3' || e.key === '2') startMode(Number(e.key) as CubeOrder);
+    if (e.key === '3' || e.key === '2' || e.key === '4') startMode(e.key as ModeId);
+    else if (e.key.toLowerCase() === 'p') startMode('p');
     return;
   }
   if (e.key === 'Escape' && demo) { stopDemo(); return; }
@@ -536,14 +686,33 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.ctrlKey || e.metaKey) return;
+  if (activeMode === 'p') {
+    const face = e.key.toUpperCase();
+    if (P_FACES.includes(face as PFace)) {
+      e.preventDefault();
+      callManualMove(e.shiftKey ? `${face}'` : face);
+      return;
+    }
+    const digit = /^Digit([1-4])$/.exec(e.code);
+    if (digit) {
+      e.preventDefault();
+      const tip = P_FACES[Number(digit[1]) - 1].toLowerCase();
+      callManualMove(e.shiftKey ? `${tip}'` : tip);
+    }
+    return;
+  }
   const face = e.key.toUpperCase();
   if (!FACES.includes(face as typeof FACES[number])) return;
   e.preventDefault();
-  const suffix = e.altKey ? '2' : e.shiftKey ? "'" : '';
-  void activeGame().onManualMove(`${face}${suffix}` as Move);
+  const suffix: Suffix = e.altKey ? '2' : e.shiftKey ? "'" : '';
+  if (activeMode === '4') {
+    callManualMove(turn4Notation(face as Face, layerMode4, suffix));
+    return;
+  }
+  callManualMove(`${face}${suffix}`);
 });
 
-buildMovePad();
+buildMovePad('3');
 applySettings(settings);
 new SettingsPanel($('settings-content'), settings, applySettings);
 new TutorialPanel($('tutorial-content'), (step) => void startDemo(step));
@@ -557,8 +726,14 @@ setInterval(() => activeGame().updateHud(), 100);
   cube: game3.cube,
   game3,
   game2,
+  gameP,
+  game4,
   get activeGame() { return activeGame(); },
-  get activeOrder() { return activeOrder; },
+  get activeMode() { return activeMode; },
+  get activeOrder() { return activeMode === 'p' ? undefined : Number(activeMode); },
+  get layerMode4() { return layerMode4; },
+  setLayerMode4: (m: LayerMode4) => { layerMode4 = m; if (activeMode === '4') buildMovePad('4'); },
+  pSolver,
   solver,
   showHome,
   startMode,

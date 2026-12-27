@@ -18,9 +18,9 @@
     </header>
     <main class="home-main">
       <section class="home-hero">
-        <p class="home-kicker">3D RUBIK'S CUBE</p>
+        <p class="home-kicker">3D TWISTY PUZZLES</p>
         <h1>转一转，<span>复原它</span></h1>
-        <p class="home-sub">右键拖拽转视角，左键在魔方上滑着拧层。选一颗魔方，开始今天的脑力小挑战。</p>
+        <p class="home-sub">右键拖拽转视角，左键在魔方上滑着拧层；三角魔方按住贴纸朝要转的方向拖一下就行，拖角尖可单独转尖角。选一颗魔方，开始今天的脑力小挑战。</p>
       </section>
       <section class="mode-cards">
         <div class="mode-card" data-mode="3" role="button" tabindex="0">
@@ -50,9 +50,46 @@
             <div class="mode-enter">开始游戏 <span>→</span></div>
           </div>
         </div>
+        <div class="mode-card" data-mode="p" role="button" tabindex="0">
+          <div class="mode-art mode-art-p" aria-hidden="true">
+            <svg viewBox="0 0 128 128" width="104" height="104">
+              <polygon points="64,12 43.3,45 84.7,45" fill="#ffd53d"/>
+              <polygon points="43.3,45 22.7,78 64,78" fill="#2b7de9"/>
+              <polygon points="84.7,45 64,78 105.3,78" fill="#2ec46b"/>
+              <polygon points="22.7,78 2,111 43.3,111" fill="#2ec46b"/>
+              <polygon points="64,78 43.3,111 84.7,111" fill="#e63946"/>
+              <polygon points="105.3,78 84.7,111 126,111" fill="#ffd53d"/>
+              <polygon points="43.3,45 84.7,45 64,78" fill="#e63946"/>
+              <polygon points="22.7,78 64,78 43.3,111" fill="#ffd53d"/>
+              <polygon points="64,78 105.3,78 84.7,111" fill="#2b7de9"/>
+            </svg>
+          </div>
+          <div class="mode-body">
+            <div class="mode-head"><h2>三角魔方</h2><span class="mode-tag">四面体</span></div>
+            <p>四面 36 块，6 条棱会换位，轴心块与角尖原地打转。整角一次 120°，拖角尖可单独摆正。</p>
+            <div class="mode-feats"><span>整角 120°</span><span>尖角独立转</span><span>最优解</span></div>
+            <div class="mode-record" id="record-p">暂无最佳成绩</div>
+            <div class="mode-enter">开始游戏 <span>→</span></div>
+          </div>
+        </div>
+        <div class="mode-card" data-mode="4" role="button" tabindex="0">
+          <div class="mode-art mode-art-4" aria-hidden="true">
+            <i class="c-red"></i><i class="c-white"></i><i class="c-yellow"></i><i class="c-orange"></i>
+            <i class="c-blue"></i><i class="c-green"></i><i class="c-red"></i><i class="c-white"></i>
+            <i class="c-yellow"></i><i class="c-orange"></i><i class="c-blue"></i><i class="c-green"></i>
+            <i class="c-green"></i><i class="c-red"></i><i class="c-white"></i><i class="c-yellow"></i>
+          </div>
+          <div class="mode-body">
+            <div class="mode-head"><h2>四阶魔方</h2><span class="mode-tag">降阶</span></div>
+            <p>6 面 96 块，多出中间层和会合并的棱块。支持 1 层 / 2 层 / 3 层 / 内层切换，宽转内层一起拧。</p>
+            <div class="mode-feats"><span>多层同转</span><span>宽转内层</span><span>拖拽拧层</span></div>
+            <div class="mode-record" id="record-4">暂无最佳成绩，去创造第一个吧</div>
+            <div class="mode-enter">开始游戏 <span>→</span></div>
+          </div>
+        </div>
       </section>
     </main>
-    <footer class="home-foot">Electron + Three.js · 键盘 U D L R F B 也能拧</footer>
+    <footer class="home-foot">Electron + Three.js · 三阶 / 二阶 / 四阶用 U D L R F B 拧，三角魔方用 U L R B + 数字键转尖角</footer>
   </div>
 
   <div class="app">
@@ -76,6 +113,8 @@
       <section class="stage" id="stage">
         <div id="canvas-host-3" class="canvas-host active"></div>
         <div id="canvas-host-2" class="canvas-host"></div>
+        <div id="canvas-host-p" class="canvas-host"></div>
+        <div id="canvas-host-4" class="canvas-host"></div>
         <div id="demo-layer" class="demo-layer"></div>
         <button id="btn-reset-view" class="view-reset" title="重置视角">↺ 重置视角</button>
         <div id="demo-bar" class="demo-bar hidden">
@@ -112,7 +151,8 @@
           <button id="btn-settings" class="btn btn-ghost">设置</button>
         </div>
 
-        <div class="section-title"><span>手动转动</span><small>左键滑魔方 · 按键备用</small></div>
+        <div class="section-title"><span>手动转动</span><small id="pad-hint">左键滑魔方 · 按键备用</small></div>
+        <div id="layer-bar" class="layer-bar hidden" role="group" aria-label="四阶转动层数"></div>
         <div id="move-pad" class="move-pad"></div>
 
         <div class="section-title"><span>公式记录</span></div>

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import type { Face, Move, SetupMove } from './notation';
-import { parseFace, parseSuffix } from './notation';
+import type { Face, Move, SetupMove, Suffix } from './notation';
+import { parseFace, parseSuffix, parseTurn4, turn4FromLayer } from './notation';
 
 export const FACE_COLORS: Record<Face, number> = {
   U: 0xffd53d,
@@ -51,6 +51,8 @@ interface DragState {
   normalAxis: 'x' | 'y' | 'z';
   startX: number;
   startY: number;
+  /** 4 阶拖拽时是否按住 Shift 走宽转（两层一起） */
+  shift: boolean;
 }
 
 const FACE_NORMALS: Record<Face, THREE.Vector3> = {
@@ -68,8 +70,8 @@ const FACE_TANGENTS: Record<Face, ['x' | 'y' | 'z', 'x' | 'y' | 'z']> = {
   F: ['x', 'y'], B: ['y', 'x'],
 };
 
-/** 支持的魔方阶数：三阶（默认）与二阶 */
-export type CubeOrder = 2 | 3;
+/** 支持的魔方阶数：三阶（默认）、二阶与四阶 */
+export type CubeOrder = 2 | 3 | 4;
 
 interface TurnCfg {
   axis: 'x' | 'y' | 'z';
@@ -225,7 +227,7 @@ export class Cube3D {
   private rafId = 0;
   private drag: DragState | null = null;
   private raycaster = new THREE.Raycaster();
-  onLayerTurn?: (move: Move) => void;
+  onLayerTurn?: (move: Move | string) => void;
 
   constructor(private container: HTMLElement, opts: { order?: CubeOrder } = {}) {
     this.order = opts.order ?? 3;
@@ -284,6 +286,11 @@ export class Cube3D {
 
   private layerMatches(coord: number, layer: number): boolean {
     return Math.abs(this.snap(coord) - layer) < 0.26;
+  }
+
+  /** 4 阶：判断贴纸坐标是否落在指定层（layer 可为 ±1.5 外层 / ±0.5 内层） */
+  private layerHits(coord: number, layer: number): boolean {
+    return Math.abs(coord - layer) < 0.26;
   }
 
   private buildCube(): void {
@@ -562,6 +569,7 @@ export class Cube3D {
         normalAxis,
         startX: e.clientX,
         startY: e.clientY,
+        shift: e.shiftKey,
       };
       el.setPointerCapture(e.pointerId);
       el.style.cursor = 'grabbing';
@@ -594,7 +602,8 @@ export class Cube3D {
     return this.raycaster.intersectObjects(this.stickerMeshes, false)[0] ?? null;
   }
 
-  private resolveDragMove(drag: DragState, dx: number, dy: number): Move | null {
+  private resolveDragMove(drag: DragState, dx: number, dy: number): Move | string | null {
+    if (this.order === 4) return this.resolveDragMove4(drag, dx, dy);
     const dragVec = new THREE.Vector2(dx, dy).normalize();
     const rect = this.renderer.domElement.getBoundingClientRect();
     const project = (p: THREE.Vector3) => {
@@ -643,6 +652,43 @@ export class Cube3D {
       (f) => this.turnCfg[f].axis === axis && Math.abs(this.turnCfg[f].layer - layer) < 0.26,
     )!;
     return (angleSign === this.turnCfg[face].sign ? face : `${face}'`) as Move;
+  }
+
+  /**
+   * 四阶拖拽：只转手指抓住的那一层（外层或中间层），方向按拖动方向在该层上的位移投影判定。
+   * 按住 Shift 拖外层/内层时带上相邻的层一起转（宽转）；不按住时 4 个层位都可以单独转。
+   */
+  private resolveDragMove4(drag: DragState, dx: number, dy: number): string | null {
+    const dragVec = new THREE.Vector2(dx, dy).normalize();
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const project = (p: THREE.Vector3) => {
+      const v = p.clone().project(this.camera);
+      return new THREE.Vector2((v.x * 0.5 + 0.5) * rect.width, (-v.y * 0.5 + 0.5) * rect.height);
+    };
+    const p0 = project(drag.cubiePos);
+    const axisVecs: Record<'x' | 'y' | 'z', THREE.Vector3> = {
+      x: new THREE.Vector3(1, 0, 0),
+      y: new THREE.Vector3(0, 1, 0),
+      z: new THREE.Vector3(0, 0, 1),
+    };
+    // 面内两个切片轴：选定转哪一层，排除所抓贴纸的法线轴（避免误判成原地转所抓那面）
+    const candidates: Array<'x' | 'y' | 'z'> = (['x', 'y', 'z'] as const).filter(
+      (axis) => axis !== drag.normalAxis,
+    );
+    let best: { score: number; axis: 'x' | 'y' | 'z'; layer: number } | null = null;
+    for (const axis of candidates) {
+      const layer = drag.cubiePos[axis];
+      // 绕 +轴正向旋转时，该块在屏幕上的瞬时移动方向
+      const velocity = new THREE.Vector3().crossVectors(axisVecs[axis], drag.cubiePos);
+      if (velocity.lengthSq() < 1e-6) continue;
+      const dir = project(drag.cubiePos.clone().addScaledVector(velocity, 0.4)).sub(p0);
+      if (dir.lengthSq() < 1e-6) continue;
+      const score = dragVec.dot(dir.normalize());
+      if (!best || Math.abs(score) > Math.abs(best.score)) best = { score, axis, layer };
+    }
+    if (!best || Math.abs(best.score) < 0.25) return null;
+    const wide = drag.shift;
+    return turn4FromLayer(best.axis, best.layer, Math.sign(best.score), wide);
   }
 
   private startLoop(): void {
@@ -779,7 +825,7 @@ export class Cube3D {
     }
   }
 
-  enqueue(moves: Move[], onMoveStart?: (move: Move, index: number) => void): Promise<void> {
+  enqueue(moves: Array<Move | string>, onMoveStart?: (move: string, index: number) => void): Promise<void> {
     let p = this.queue;
     for (let i = 0; i < moves.length; i++) {
       const move = moves[i];
@@ -792,19 +838,40 @@ export class Cube3D {
     return this.queue;
   }
 
-  async turn(move: Move, opts?: { slow?: boolean }): Promise<void> {
-    const face = parseFace(move);
-    const suffix = parseSuffix(move);
-    const cfg = this.turnCfg[face];
-    const quarter = suffix === '2' ? Math.PI : Math.PI / 2;
-    const angle = cfg.sign * quarter * (suffix === "'" ? -1 : 1);
-    const duration = opts?.slow
-      ? (suffix === '2' ? 1300 : 900)
-      : Math.max(90, (suffix === '2' ? 300 : 220) / this.speed);
+  async turn(move: Move | string, opts?: { slow?: boolean }): Promise<void> {
+    const is4 = this.order === 4;
+    let axis: 'x' | 'y' | 'z';
+    let layers: number[];
+    let angle: number;
+    let suffix: Suffix;
+    let duration: number;
+    if (is4) {
+      const spec = parseTurn4(move);
+      axis = spec.axis;
+      layers = spec.layers;
+      angle = spec.angle;
+      suffix = move.endsWith('2') ? '2' : move.endsWith("'") ? "'" : '';
+      duration = Math.max(90, (spec.layers.length > 1 ? 320 : 240) / this.speed) * (suffix === '2' ? 1.25 : 1);
+    } else {
+      const face = parseFace(move as Move);
+      suffix = parseSuffix(move as Move);
+      const cfg = this.turnCfg[face];
+      axis = cfg.axis;
+      layers = [cfg.layer];
+      const quarter = suffix === '2' ? Math.PI : Math.PI / 2;
+      angle = cfg.sign * quarter * (suffix === "'" ? -1 : 1);
+      duration = opts?.slow
+        ? (suffix === '2' ? 1300 : 900)
+        : Math.max(90, (suffix === '2' ? 300 : 220) / this.speed);
+    }
 
     const pivot = new THREE.Group();
     this.scene.add(pivot);
-    const selected = this.cubies.filter((c) => this.layerMatches(c.group.position[cfg.axis], cfg.layer));
+    const selected = this.cubies.filter((c) =>
+      is4
+        ? layers.some((l) => this.layerHits(c.group.position[axis], l))
+        : this.layerMatches(c.group.position[axis], layers[0]),
+    );
     for (const c of selected) pivot.attach(c.group);
 
     this.animating = true;
@@ -813,7 +880,7 @@ export class Cube3D {
         const start = performance.now();
         const step = (now: number) => {
           const t = Math.min(1, (now - start) / duration);
-          pivot.rotation[cfg.axis] = angle * easeInOutQuad(t);
+          pivot.rotation[axis] = angle * easeInOutQuad(t);
           if (t < 1) {
             requestAnimationFrame(step);
           } else {

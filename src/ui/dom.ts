@@ -21,7 +21,7 @@ export function fmtTime(ms: number): string {
 
 /** 统一开关操作区按钮（「公式教程」始终可点，方便演示中切换步骤） */
 export function setButtonsEnabled(enabled: boolean): void {
-  document.querySelectorAll<HTMLButtonElement>('.actions .btn, .move-btn').forEach((b) => {
+  document.querySelectorAll<HTMLButtonElement>('.actions .btn, .move-btn, .layer-btn').forEach((b) => {
     if (b.id === 'btn-tutorial') {
       b.disabled = false;
       return;
